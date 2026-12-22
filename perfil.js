@@ -1,6 +1,7 @@
+import { nombreMayusculas, nombreCompletoValido, mayusculasAlEscribir } from "./nombres.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getDatabase, ref, get, set } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+import { getDatabase, ref, get, set, update } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBZLk6DfCrt0TmWthRTFoN4JNb7x3FBY-Y",
@@ -24,6 +25,7 @@ const btnSalir = document.getElementById("btnSalir");
 const msg = document.getElementById("msg");
 
 let currentUser = null;
+mayusculasAlEscribir(nombre);
 
 function setMsg(text, type = "") {
   msg.textContent = text;
@@ -59,7 +61,7 @@ async function cargarSucursales() {
     const s = data[k];
     const opt = document.createElement("option");
     opt.value = k;
-    opt.textContent = s?.nombre ? s.nombre : k;
+    opt.textContent = nombreMayusculas(s?.nombre || k);
     sucursalId.appendChild(opt);
   });
 }
@@ -67,11 +69,13 @@ async function cargarSucursales() {
 async function guardarPerfil() {
   setMsg("");
 
-  const n = nombre.value.trim();
+  const n = nombreMayusculas(nombre.value);
+  nombre.value = n;
   const sId = sucursalId.value.trim();
 
-  if (!n) {
-    setMsg("Escribe tu nombre completo.", "err");
+  if (!nombreCompletoValido(n)) {
+    setMsg("Escribe tu nombre y apellido completos: mínimo 12 letras, sin números ni contar espacios.", "err");
+    nombre.focus();
     return;
   }
 
@@ -87,6 +91,8 @@ async function guardarPerfil() {
     const perfilRef = ref(db, `usuarios/${currentUser.uid}`);
     const snap = await get(perfilRef);
 
+    if (snap.val()?.activo === false) { await signOut(auth); irLogin(); return; }
+    if (snap.exists() && snap.val()?.nombre && snap.val()?.sucursalId && snap.val()?.rol) { irPanel(); return; }
     let rol = "empleado";
     if (snap.exists() && snap.val()?.rol) rol = snap.val().rol;
 
@@ -94,10 +100,10 @@ async function guardarPerfil() {
       nombre: n,
       rol: rol,
       sucursalId: sId,
-      activo: true
+      activo: snap.val()?.activo !== false
     };
 
-    await set(perfilRef, data);
+    if (snap.exists()) await update(perfilRef, data); else await set(perfilRef, data);
 
     localStorage.setItem("racsa_uid", currentUser.uid);
     localStorage.setItem("racsa_rol", rol);
@@ -119,10 +125,11 @@ onAuthStateChanged(auth, async (user) => {
   }
 
   currentUser = user;
-  await cargarSucursales();
-
   const snap = await get(ref(db, `usuarios/${user.uid}`));
-  if (snap.exists() && snap.val()?.nombre && snap.val()?.sucursalId) {
+  if (snap.val()?.activo === false) { await signOut(auth); irLogin(); return; }
+  await cargarSucursales();
+  window.racsaPwa?.authenticated();
+  if (snap.exists() && snap.val()?.nombre && snap.val()?.sucursalId && snap.val()?.rol) {
     irPanel();
   }
 });
@@ -134,6 +141,7 @@ formPerfil.addEventListener("submit", async (e) => {
 
 btnSalir.addEventListener("click", async () => {
   await signOut(auth);
-  localStorage.clear();
+  localStorage.removeItem("racsa_uid");
+  localStorage.removeItem("racsa_rol");
   irLogin();
 });

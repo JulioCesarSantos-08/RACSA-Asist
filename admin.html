@@ -1,143 +1,30 @@
-<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
-  <title>RACSA | Administración</title>
-  <link rel="icon" type="image/png" href="imagenes/logo1.png">
-  <link rel="stylesheet" href="admin.css">
-</head>
-
-<body>
-  <header class="topbar">
-    <div class="top-left">
-      <img src="imagenes/logo1.png" class="top-logo" alt="RACSA">
-      <div>
-        <div class="top-title">Administración</div>
-        <div id="topSub" class="top-sub">Cargando...</div>
-      </div>
-    </div>
-
-    <div class="top-actions">
-      <button id="btnVolver" class="btn-ghost">Volver</button>
-      <button id="btnLogout" class="btn-logout">Salir</button>
-    </div>
-  </header>
-
-  <main class="main">
-    <section class="card">
-      <div class="card-title">Sucursales</div>
-      <div class="muted">Crea y administra sucursales con geocerca</div>
-
-      <form id="formSucursal" class="form-grid">
-        <div class="field">
-          <label class="label">ID sucursal</label>
-          <input id="sucId" class="input" type="text" placeholder="ej. rio_grande" required>
-        </div>
-
-        <div class="field">
-          <label class="label">Nombre</label>
-          <input id="sucNombre" class="input" type="text" placeholder="Ej. Río Grande" required>
-        </div>
-
-        <div class="field">
-          <label class="label">Latitud</label>
-          <input id="sucLat" class="input" type="number" step="any" placeholder="18.123456" required>
-        </div>
-
-        <div class="field">
-          <label class="label">Longitud</label>
-          <input id="sucLng" class="input" type="number" step="any" placeholder="-96.123456" required>
-        </div>
-
-        <div class="field">
-          <label class="label">Radio (metros)</label>
-          <input id="sucRadio" class="input" type="number" step="1" placeholder="80" required>
-        </div>
-
-        <div class="field full">
-          <button id="btnCrearSucursal" class="btn btn-primary" type="submit">Guardar sucursal</button>
-        </div>
-
-        <div id="msgSucursal" class="msg full"></div>
-      </form>
-
-      <div class="sep"></div>
-
-      <div id="listaSucursales" class="list"></div>
+<!doctype html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#063d2b"><meta name="apple-mobile-web-app-capable" content="yes"><title>RACSA | Administración</title><link rel="icon" href="imagenes/pwa-192.png"><link rel="apple-touch-icon" href="imagenes/pwa-192.png"><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="ui.css"><link rel="stylesheet" href="admin.css"><script defer src="pwa.js"></script></head>
+<body class="admin-page"><header class="topbar"><div class="top-left"><img src="imagenes/pwa-192.png" class="top-logo" alt="RACSA"><div><div class="top-title" id="adminHeader">Administración RACSA</div><div id="topSub" class="top-sub">Verificando acceso...</div></div></div><div class="top-actions"><button id="btnVolver" class="btn-ghost">Mi panel</button><button id="btnLogout" class="btn-logout">Salir</button></div></header>
+<div class="admin-layout" id="adminLayout" hidden><aside class="sidebar"><div class="sidebar-brand"><img src="imagenes/logo1.png" alt="RACSA"></div><nav aria-label="Administración"><button class="nav-link active" data-section="jornadas" aria-current="page">◷ <span>Jornadas</span></button><button class="nav-link admin-only" data-section="usuarios">♙ <span>Usuarios</span></button><button class="nav-link admin-only" data-section="sucursales">◎ <span>Sucursales</span></button></nav><button id="btnInstallApp" class="btn btn-secondary small" hidden>Instalar aplicación</button><p id="sidebarScope" class="muted sidebar-scope">Control de asistencia</p></aside>
+<main class="admin-main">
+<div class="page-intro"><div><h1 id="pageTitle">Jornadas laborales</h1><p id="pageDesc" class="muted">Consulta las asistencias y genera reportes.</p></div><span id="scopeLabel" class="badge badge-ok">Vista global</span></div>
+<div id="adminMsg" class="msg" role="status" aria-live="polite"></div>
+<section id="section-jornadas" class="admin-section"><div class="stats">
+<div class="stat"><div class="stat-label">Total de jornadas</div><div id="stTotal" class="stat-value">—</div><div id="stOpen" class="stat-note">— entradas sin salida</div></div>
+<div class="stat"><div class="stat-label">Total de minutos</div><div id="stMin" class="stat-value">—</div><div class="stat-note">Con salida registrada</div></div>
+<div class="stat"><div class="stat-label">Tiempo trabajado</div><div id="stHoras" class="stat-value">—</div><div id="stClosed" class="stat-note">— salidas</div></div></div>
+<section class="card"><div class="section-heading"><div><h2>Filtros del reporte</h2><p class="muted">Selecciona el periodo, sucursal o empleado.</p></div><button id="btnExportarExcel" class="btn btn-primary" disabled>↓ Exportar a Excel</button></div>
+<div class="filters-grid"><div class="field"><label class="label" for="fSucursal">Sucursal</label><select id="fSucursal" class="select"><option value="">Todas</option></select></div><div class="field"><label class="label" for="fUsuario">Usuario</label><select id="fUsuario" class="select"><option value="">Todos</option></select></div><div class="field"><label class="label" for="fEstado">Estado</label><select id="fEstado" class="select"><option value="">Todos</option><option value="abierta">Entrada</option><option value="cerrada">Salidas</option></select></div><div class="field"><label class="label" for="fFecha">Desde</label><input type="date" id="fFecha" class="input"></div><div class="field"><label class="label" for="fFechaFin">Hasta</label><input type="date" id="fFechaFin" class="input"></div><div class="filter-actions"><button id="btnRefrescarJornadas" class="btn btn-secondary small" type="button">Actualizar</button><button id="btnLimpiarFiltros" class="btn btn-outline small" type="button">Limpiar</button></div></div></section>
+<section class="card data-card"><div class="section-heading"><div><h2>Registros de asistencia</h2><p id="reportCount" class="muted">Cargando...</p></div><button id="btnLimpiarHistorial" class="btn btn-danger-outline admin-only" type="button" hidden disabled>Limpiar todo el historial</button></div><div id="listaJornadas" class="table-scroll"></div><div class="pagination"><button id="prevPage" class="btn btn-outline small" disabled>Anterior</button><span id="pageInfo" class="muted">—</span><button id="nextPage" class="btn btn-outline small" disabled>Siguiente</button></div></section></section>
+<section id="section-usuarios" class="admin-section" hidden><section class="card"><div class="section-heading"><div><h2>Usuarios registrados</h2><p class="muted">Roles, sucursales y estado de acceso.</p></div><button id="btnRefrescarUsuarios" class="btn btn-secondary small">Actualizar</button></div><label for="buscarUsuario" class="label">Buscar usuario</label><input id="buscarUsuario" class="input search-input" placeholder="Nombre, rol o sucursal"><div id="listaUsuarios" class="table-scroll"></div></section></section>
+<section id="section-sucursales" class="admin-section" hidden><section class="card"><h2>Crear o editar sucursal</h2><p class="muted">Define la ubicación y el radio autorizado en metros.</p><form id="formSucursal" class="branch-form">
+<div class="field"><label class="label" for="sucId">ID sucursal</label><input id="sucId" class="input" placeholder="rio_grande" required></div><div class="field"><label class="label" for="sucNombre">Nombre</label><input id="sucNombre" class="input" placeholder="RÍO GRANDE" autocapitalize="characters" required></div><div class="field"><label class="label" for="sucLat">Latitud</label><input id="sucLat" type="number" step="any" min="-90" max="90" class="input" required></div><div class="field"><label class="label" for="sucLng">Longitud</label><input id="sucLng" type="number" step="any" min="-180" max="180" class="input" required></div><div class="field"><label class="label" for="sucRadio">Radio (m)</label><input id="sucRadio" type="number" min="10" step="1" class="input" placeholder="80" required></div><div class="filter-actions"><button id="btnCrearSucursal" class="btn btn-primary" type="submit">Guardar sucursal</button><button id="btnCancelarSucursal" class="btn btn-outline" type="button">Limpiar</button></div><div id="msgSucursal" class="msg" role="status"></div></form></section><section class="card"><h2>Sucursales existentes</h2><div id="listaSucursales" class="branch-grid"></div></section></section>
+</main></div><div id="authStatus" class="main"><div class="card"><p class="muted" role="status">Verificando tu sesión...</p></div></div>
+<dialog id="purgeDialog" class="purge-dialog" aria-labelledby="purgeTitle">
+  <header class="purge-header"><div><p class="purge-eyebrow">Administración · Respaldo de jornadas</p><h2 id="purgeTitle">Limpiar historial completo</h2></div><button id="purgeClose" type="button" class="btn btn-outline small" aria-label="Cerrar">Cerrar</button></header>
+  <div class="purge-body">
+    <p class="purge-warning">Esta acción elimina las jornadas de <strong>todas las sucursales y empleados</strong>, incluidas las que no aparecen por tus filtros. No elimina usuarios ni sucursales. No se puede deshacer desde la aplicación.</p>
+    <div class="purge-summary"><div><span>Jornadas a eliminar</span><strong id="purgeCount">—</strong></div><div><span>Periodo del historial</span><strong id="purgeRange">—</strong></div></div>
+    <p id="purgeOpenWarning" class="purge-warning" hidden></p>
+    <section class="purge-step"><h3>1. Guarda el respaldo en Excel</h3><p class="muted">Incluye todas las jornadas y una hoja técnica para recuperar los datos originales si es necesario. Guárdalo en una ubicación segura.</p><p id="purgeFilename" class="purge-filename">Preparando respaldo...</p>
+      <div class="purge-actions"><button id="purgeSave" class="btn btn-primary" type="button" disabled>Guardar respaldo Excel</button><button id="purgeDownload" class="btn btn-secondary" type="button" hidden disabled>Descargar respaldo</button><button id="purgeVerify" class="btn btn-outline" type="button" hidden disabled>Verificar archivo guardado</button><input id="purgeFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></div><div id="purgeStatus" class="msg" role="status" aria-live="polite">Consultando historial completo...</div>
     </section>
-
-    <section class="card">
-      <div class="card-title">Usuarios</div>
-      <div class="muted">Edita roles, sucursal y estado de usuarios</div>
-
-      <div class="filters">
-        <button id="btnRefrescarUsuarios" class="btn btn-secondary small">Actualizar</button>
-      </div>
-
-      <div id="listaUsuarios" class="list"></div>
-    </section>
-
-    <section class="card">
-      <div class="card-title">Jornadas</div>
-      <div class="muted">Historial global con tiempo trabajado</div>
-
-      <div class="filters-grid">
-        <div class="field">
-          <label class="label">Sucursal</label>
-          <select id="fSucursal" class="select">
-            <option value="">Todas</option>
-          </select>
-        </div>
-
-        <div class="field">
-          <label class="label">Usuario</label>
-          <select id="fUsuario" class="select">
-            <option value="">Todos</option>
-          </select>
-        </div>
-
-        <div class="field">
-          <label class="label">Estado</label>
-          <select id="fEstado" class="select">
-            <option value="">Todos</option>
-            <option value="abierta">Abierta</option>
-            <option value="cerrada">Cerrada</option>
-          </select>
-        </div>
-
-        <div class="field">
-          <label class="label">Fecha (YYYY-MM-DD)</label>
-          <input id="fFecha" class="input" type="text" placeholder="2026-01-25">
-        </div>
-
-        <div class="field full">
-          <button id="btnRefrescarJornadas" class="btn btn-secondary small" type="button">Actualizar</button>
-          <button id="btnExportarExcel" class="btn btn-primary small" type="button">Exportar a Excel</button>
-        </div>
-      </div>
-
-      <div class="sep"></div>
-
-      <div class="stats">
-        <div class="stat">
-          <div class="stat-label">Total jornadas</div>
-          <div id="stTotal" class="stat-value">0</div>
-        </div>
-        <div class="stat">
-          <div class="stat-label">Total minutos</div>
-          <div id="stMin" class="stat-value">0</div>
-        </div>
-        <div class="stat">
-          <div class="stat-label">Total horas</div>
-          <div id="stHoras" class="stat-value">0</div>
-        </div>
-      </div>
-
-      <div id="listaJornadas" class="list"></div>
-    </section>
-  </main>
-
-  <script type="module" src="admin.js"></script>
-</body>
-</html>
+    <section class="purge-step"><h3>2. Confirma la eliminación</h3><p class="muted">Después de verificar el archivo, escribe BORRAR TODO para autorizar la eliminación.</p><label for="purgeConfirm" class="label">Confirmación</label><input id="purgeConfirm" class="input" placeholder="BORRAR TODO" autocomplete="off" spellcheck="false" disabled><div class="purge-actions"><button id="purgeDelete" type="button" class="btn btn-danger" disabled>Eliminar todo el historial</button><button id="purgeCancel" type="button" class="btn btn-outline">Cancelar</button></div></section>
+  </div>
+</dialog>
+<script type="module" src="admin.js"></script></body></html>

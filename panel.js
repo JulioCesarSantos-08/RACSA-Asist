@@ -1,6 +1,7 @@
+import { nombreMayusculas } from "./nombres.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getDatabase, ref, get, set, update } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+import { getDatabase, ref, get, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBZLk6DfCrt0TmWthRTFoN4JNb7x3FBY-Y",
@@ -16,392 +17,145 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getDatabase(app);
 
-const topSub = document.getElementById("topSub");
-const btnLogout = document.getElementById("btnLogout");
-
-const txtEstado = document.getElementById("txtEstado");
-const txtSucursal = document.getElementById("txtSucursal");
-const txtDistancia = document.getElementById("txtDistancia");
-const txtAcceso = document.getElementById("txtAcceso");
-const txtPrecision = document.getElementById("txtPrecision");
-const msgRegistro = document.getElementById("msgRegistro");
-
-const txtEntradaHoy = document.getElementById("txtEntradaHoy");
-const txtSalidaHoy = document.getElementById("txtSalidaHoy");
-const txtTiempoHoy = document.getElementById("txtTiempoHoy");
-
-const btnUbicacion = document.getElementById("btnUbicacion");
-const btnEntrada = document.getElementById("btnEntrada");
-const btnSalida = document.getElementById("btnSalida");
-
-const historialList = document.getElementById("historialList");
-const btnRefrescarHistorial = document.getElementById("btnRefrescarHistorial");
-
-const cfgNombre = document.getElementById("cfgNombre");
-const cfgRol = document.getElementById("cfgRol");
-const cfgSucursal = document.getElementById("cfgSucursal");
-const cfgCorreo = document.getElementById("cfgCorreo");
-const adminBox = document.getElementById("adminBox");
-const btnIrAdmin = document.getElementById("btnIrAdmin");
-
-const mapDiv = document.getElementById("map");
-
-let currentUser = null;
-let perfil = null;
-let sucursal = null;
-let ubicacionUsuario = null;
-let jornadaHoy = null;
-
-let map = null;
-let markerUsuario = null;
-let circleUsuario = null;
-let markersSucursales = [];
-
-function setMsg(text, type = "") {
-  msgRegistro.textContent = text;
-  msgRegistro.className = "msg " + type;
+const $ = id=>document.getElementById(id);
+let currentUser=null, perfil=null, sucursal=null, ubicacionUsuario=null, jornadaHoy=null, jornadaFecha="", jornadaLista=false, busy=false, geoWatch=null, map=null, markerUsuario=null, circleUsuario=null, mapCentered=false, authReady=false;
+const roleName={admin:"Administrador",encargado:"Encargado",empleado:"Empleado"};
+const goLogin=()=>location.replace("index.html");
+const pad=n=>String(n).padStart(2,"0");
+const dateKey=()=>{const d=new Date();return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());};
+const hora=ts=>ts?new Intl.DateTimeFormat("es-MX",{hour:"2-digit",minute:"2-digit",hour12:true}).format(ts):"—";
+const duration=min=>Number.isFinite(min)&&min>=0?Math.floor(min/60)+" h "+(min%60)+" min":"—";
+const minutes=j=>Number.isFinite(j?.minutos)?j.minutos:j?.entradaTs&&j?.salidaTs?Math.max(0,Math.round((j.salidaTs-j.entradaTs)/60000)):null;
+const dateLabel=()=>new Intl.DateTimeFormat("es-MX",{weekday:"long",day:"numeric",month:"long",year:"numeric"}).format(new Date());
+function setMsg(text="",type=""){$("msgRegistro").textContent=text;$("msgRegistro").className="msg "+type;}
+function setBadge(text,ok){$("txtAcceso").textContent=text;$("txtAcceso").className="badge "+(ok?"badge-ok":"badge-no");}
+function distance(a,b){const rad=n=>n*Math.PI/180;const dlat=rad(b.lat-a.lat),dlng=rad(b.lng-a.lng);const x=Math.sin(dlat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dlng/2)**2;return 6371000*2*Math.atan2(Math.sqrt(Math.min(x,1)),Math.sqrt(Math.max(0,1-x)));}
+function validBranch(s){return s&&typeof s.lat==="number"&&typeof s.lng==="number"&&Number.isFinite(s.lat)&&Number.isFinite(s.lng)&&Number(s.radio_m)>0;}
+function evaluarAcceso(){
+  $("txtDistancia").textContent="—";
+  $("txtPrecision").textContent=ubicacionUsuario?"±"+Math.round(ubicacionUsuario.accuracy)+" m":"—";
+  if(!ubicacionUsuario){setBadge("Bloqueado",false);return false;}
+  if(!validBranch(sucursal)){setBadge("Sin sucursal",false);return false;}
+  const d=distance(ubicacionUsuario,sucursal);$("txtDistancia").textContent=Math.round(d)+" m";
+  const inside=d<=Number(sucursal.radio_m);setBadge(inside?"Dentro del rango":"Fuera del rango",inside);return inside;
 }
-
-function irLogin() {
-  window.location.href = "index.html";
+function actualizarBotones(){
+  const allow=authReady&&jornadaLista&&!busy&&evaluarAcceso();
+  $("btnEntrada").disabled=!allow||!!jornadaHoy?.entradaTs;
+  $("btnSalida").disabled=!allow||!jornadaHoy?.entradaTs||!!jornadaHoy?.salidaTs;
+  $("btnUbicacion").disabled=!authReady||busy;
 }
-
-function irPerfil() {
-  window.location.href = "perfil.html";
+function pintarJornada(){
+  $("fechaHoy").textContent=dateLabel();$("jornadaFecha").textContent="Hoy · "+dateKey().split("-").reverse().join("/");
+  $("txtEntradaHoy").textContent=hora(jornadaHoy?.entradaTs);
+  $("txtSalidaHoy").textContent=hora(jornadaHoy?.salidaTs);
+  $("txtTiempoHoy").textContent=jornadaHoy?.entradaTs?duration(Math.max(0,Math.round(((jornadaHoy.salidaTs||Date.now())-jornadaHoy.entradaTs)/60000))):"—";
+  const estado=$("jornadaEstado");estado.textContent=jornadaHoy?.salidaTs?"Salidas":jornadaHoy?.entradaTs?"Entrada":"Sin entrada";estado.className="pill "+(jornadaHoy?.salidaTs?"pill-closed":"pill-open");
+  actualizarBotones();
 }
-
-function setBadgeOk() {
-  txtAcceso.textContent = "Permitido";
-  txtAcceso.className = "badge badge-ok";
+async function cargarJornada(){
+  const key=dateKey();jornadaLista=false;actualizarBotones();
+  const snap=await get(ref(db,"jornadas/"+currentUser.uid+"/"+key));
+  jornadaFecha=key;jornadaHoy=snap.val();jornadaLista=true;pintarJornada();
 }
-
-function setBadgeNo(text) {
-  txtAcceso.textContent = text;
-  txtAcceso.className = "badge badge-no";
+function safePopup(t){const el=document.createElement("span");el.textContent=t;return el;}
+function initMap(){
+  if(map||!window.L)return;
+  // If a branch is missing, display a neutral national overview rather than implying a fake location.
+  map=L.map("map").setView(validBranch(sucursal)?[sucursal.lat,sucursal.lng]:[23.6,-102.5],validBranch(sucursal)?16:5);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap contributors"}).addTo(map);
+  if(validBranch(sucursal))L.circle([sucursal.lat,sucursal.lng],{radius:Number(sucursal.radio_m),color:"#087539",fillColor:"#2aaa64",fillOpacity:.14}).addTo(map).bindPopup(safePopup("Área autorizada · "+(sucursal.nombre||"Sucursal")));
 }
-
-function pad2(n) {
-  return String(n).padStart(2, "0");
+async function cargarSucursalesMapa(){
+  if(!map)return;
+  const snap=await get(ref(db,"sucursales"));const icon=L.icon({iconUrl:"imagenes/icono1.png",iconSize:[29,36],iconAnchor:[14,36]});
+  Object.values(snap.val()||{}).forEach(s=>{if(!Number.isFinite(s?.lat)||!Number.isFinite(s?.lng))return;L.marker([s.lat,s.lng],{icon}).addTo(map).bindPopup(safePopup(nombreMayusculas(s.nombre||"Sucursal")));});
 }
-
-function keyHoy() {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+function pintarUsuario(center=false){
+  if(!map||!ubicacionUsuario)return;
+  const point=[ubicacionUsuario.lat,ubicacionUsuario.lng];
+  if(markerUsuario)markerUsuario.setLatLng(point);else markerUsuario=L.circleMarker(point,{radius:8,color:"#fff",weight:3,fillColor:"#087eda",fillOpacity:1}).addTo(map).bindPopup("Tu ubicación");
+  if(circleUsuario)circleUsuario.setLatLng(point).setRadius(ubicacionUsuario.accuracy);else circleUsuario=L.circle(point,{radius:ubicacionUsuario.accuracy,color:"#087eda",fillOpacity:.11}).addTo(map);
+  if(center||!mapCentered){map.setView(point,16);mapCentered=true;}
 }
-
-function hora(ts) {
-  if (!ts) return "---";
-  const d = new Date(ts);
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+function geoSuccess(p,center=false){
+  ubicacionUsuario={lat:p.coords.latitude,lng:p.coords.longitude,accuracy:p.coords.accuracy};
+  $("txtEstado").textContent="Ubicación actualizada";pintarUsuario(center);actualizarBotones();
 }
-
-function minutosAHoras(min) {
-  if (!Number.isFinite(min) || min < 0) return "---";
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  if (h <= 0) return `${m} min`;
-  return `${h} h ${m} min`;
+function geoError(error){
+  ubicacionUsuario=null;if(map&&markerUsuario){map.removeLayer(markerUsuario);markerUsuario=null;}if(map&&circleUsuario){map.removeLayer(circleUsuario);circleUsuario=null;}
+  $("txtEstado").textContent=error?.code===1?"Permiso de ubicación no concedido. Actívalo en los ajustes del navegador.":error?.code===3?"No se pudo localizar a tiempo. Intenta nuevamente.":"No se pudo obtener tu ubicación. Activa el GPS.";
+  actualizarBotones();
 }
-
-function distanciaMetros(lat1, lon1, lat2, lon2) {
-  const R = 6371000;
-  const toRad = (v) => (v * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-    Math.sin(dLon / 2) ** 2;
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
+function stopWatch(){if(geoWatch!==null){navigator.geolocation.clearWatch(geoWatch);geoWatch=null;}}
+function startWatch(){
+  if(!authReady||document.hidden||geoWatch!==null)return;
+  if(!navigator.geolocation){geoError();return;}
+  $("txtEstado").textContent="Solicitando ubicación...";
+  geoWatch=navigator.geolocation.watchPosition(p=>geoSuccess(p),geoError,{enableHighAccuracy:true,timeout:15000,maximumAge:10000});
 }
-
-async function getPerfil(uid) {
-  const snap = await get(ref(db, `usuarios/${uid}`));
-  if (!snap.exists()) return null;
-  return snap.val();
+function ubicacionFresca(center=false){
+  if(!navigator.geolocation)return Promise.reject(new Error("Tu navegador no admite ubicación."));
+  $("txtEstado").textContent="Obteniendo ubicación...";
+  return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(p=>{geoSuccess(p,center);resolve(ubicacionUsuario);},e=>{geoError(e);reject(new Error("No fue posible verificar tu ubicación."));},{enableHighAccuracy:true,maximumAge:0,timeout:15000}));
 }
-
-async function getSucursalById(id) {
-  const snap = await get(ref(db, `sucursales/${id}`));
-  if (!snap.exists()) return null;
-  return snap.val();
+async function registrar(tipo){
+  if(busy||!currentUser||!jornadaLista)return;
+  busy=true;setMsg();actualizarBotones();
+  try{
+    if(!navigator.onLine)throw new Error("Se necesita internet para registrar una asistencia.");
+    const pos=await ubicacionFresca(true);
+    if(!evaluarAcceso())throw new Error("Estás fuera del rango de tu sucursal.");
+    const key=dateKey();const now=Date.now();
+    // Transaction preserves any record created from a second device; never overwrite an existing attendance.
+    const result=await runTransaction(ref(db,"jornadas/"+currentUser.uid+"/"+key),existing=>{
+      if(tipo==="entrada"){
+        if(existing?.entradaTs)return;
+        return {uid:currentUser.uid,nombre:perfil.nombre,rol:perfil.rol,sucursalId:perfil.sucursalId,sucursalNombre:sucursal?.nombre||"",entradaTs:now,salidaTs:null,estado:"abierta",entradaLat:pos.lat,entradaLng:pos.lng};
+      }
+      if(!existing?.entradaTs||existing.salidaTs)return;
+      return {...existing,salidaTs:now,minutos:Math.max(0,Math.round((now-existing.entradaTs)/60000)),estado:"cerrada"};
+    },{applyLocally:false});
+    if(!result.committed)throw new Error(tipo==="entrada"?"La entrada ya fue registrada.":"No existe una entrada abierta para hoy.");
+    jornadaFecha=key;jornadaHoy=result.snapshot.val();jornadaLista=true;
+    setMsg(tipo==="entrada"?"Entrada registrada correctamente.":"Salida registrada correctamente.","ok");
+  }catch(e){setMsg(e.message||"No se pudo registrar. Intenta nuevamente.","err");try{await cargarJornada();}catch{}}
+  finally{busy=false;pintarJornada();}
 }
-
-async function getJornada(uid, fechaKey) {
-  const snap = await get(ref(db, `jornadas/${uid}/${fechaKey}`));
-  if (!snap.exists()) return null;
-  return snap.val();
+function renderHistorial(arr){
+  const list=$("historialList");list.replaceChildren();
+  if(!arr.length){const el=document.createElement("div");el.className="empty";el.textContent="Todavía no tienes jornadas.";list.append(el);return;}
+  arr.forEach(j=>{const item=document.createElement("article");item.className="item";const top=document.createElement("div");top.className="item-top";const title=document.createElement("div");title.className="item-title";title.textContent=j.fechaKey.split("-").reverse().join("/")+" · "+nombreMayusculas(j.sucursalNombre||"Sucursal");const pill=document.createElement("span");pill.className="pill "+(j.estado==="cerrada"||!!j.salidaTs?"pill-closed":"pill-open");pill.textContent=j.estado==="cerrada"||!!j.salidaTs?"Salidas":"Entrada";top.append(title,pill);const details=document.createElement("div");details.className="history-detail";[["Entrada",hora(j.entradaTs)],["Salida",hora(j.salidaTs)],["Tiempo",duration(minutes(j))]].forEach(([label,value])=>{const d=document.createElement("div");const small=document.createElement("small");small.textContent=label;d.append(small,document.createTextNode(value));details.append(d);});item.append(top,details);list.append(item);});
 }
-
-function initMap(lat, lng) {
-  if (map) return;
-
-  map = L.map(mapDiv).setView([lat, lng], 16);
-
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19
-  }).addTo(map);
+async function cargarHistorial(){
+  if(!currentUser)return;$("historialList").textContent="Cargando jornadas...";
+  try{const snap=await get(ref(db,"jornadas/"+currentUser.uid));const arr=Object.entries(snap.val()||{}).map(([fechaKey,j])=>({...j,fechaKey})).sort((a,b)=>b.fechaKey.localeCompare(a.fechaKey));renderHistorial(arr);}
+  catch{$("historialList").textContent="No se pudo cargar tu historial. Intenta actualizar.";}
 }
-
-async function cargarSucursalesMapa() {
-  if (!map) return;
-
-  markersSucursales.forEach(m => map.removeLayer(m));
-  markersSucursales = [];
-
-  const snap = await get(ref(db, "sucursales"));
-  if (!snap.exists()) return;
-
-  const iconSucursal = L.icon({
-    iconUrl: "imagenes/icono1.png",
-    iconSize: [36, 36],
-    iconAnchor: [18, 36]
-  });
-
-  Object.values(snap.val()).forEach(s => {
-    if (!s.lat || !s.lng) return;
-
-    const m = L.marker([s.lat, s.lng], { icon: iconSucursal })
-      .addTo(map)
-      .bindPopup(s.nombre || "Sucursal");
-
-    markersSucursales.push(m);
-  });
-}
-
-function pintarUsuarioMapa() {
-  if (!map || !ubicacionUsuario) return;
-
-  if (markerUsuario) map.removeLayer(markerUsuario);
-  if (circleUsuario) map.removeLayer(circleUsuario);
-
-  markerUsuario = L.circleMarker(
-    [ubicacionUsuario.lat, ubicacionUsuario.lng],
-    {
-      radius: 7,
-      color: "#1e88e5",
-      fillColor: "#2196f3",
-      fillOpacity: 1
-    }
-  ).addTo(map);
-
-  circleUsuario = L.circle(
-    [ubicacionUsuario.lat, ubicacionUsuario.lng],
-    {
-      radius: ubicacionUsuario.accuracy,
-      color: "#1e88e5",
-      fillColor: "#1e88e5",
-      fillOpacity: 0.15
-    }
-  ).addTo(map);
-}
-
-function setMap(lat, lng) {
-  initMap(lat, lng);
-  map.setView([lat, lng], 16);
-}
-
-function evaluarAcceso() {
-  if (!ubicacionUsuario) {
-    txtDistancia.textContent = "---";
-    txtPrecision.textContent = "---";
-    setBadgeNo("Bloqueado");
-    return false;
-  }
-
-  if (!sucursal || !sucursal.lat || !sucursal.lng || !sucursal.radio_m) {
-    txtDistancia.textContent = "---";
-    setBadgeNo("Sin sucursal");
-    return false;
-  }
-
-  const d = distanciaMetros(
-    ubicacionUsuario.lat,
-    ubicacionUsuario.lng,
-    sucursal.lat,
-    sucursal.lng
-  );
-
-  txtDistancia.textContent = `${Math.round(d)} m`;
-  txtPrecision.textContent = `±${Math.round(ubicacionUsuario.accuracy)} m`;
-
-  if (d <= Number(sucursal.radio_m)) {
-    setBadgeOk();
-    return true;
-  } else {
-    setBadgeNo("Fuera");
-    return false;
-  }
-}
-
-function obtenerUbicacion() {
-  setMsg("");
-
-  txtEstado.textContent = "Obteniendo ubicación...";
-
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      ubicacionUsuario = {
-        lat: pos.coords.latitude,
-        lng: pos.coords.longitude,
-        accuracy: pos.coords.accuracy
-      };
-
-      setMap(ubicacionUsuario.lat, ubicacionUsuario.lng);
-      pintarUsuarioMapa();
-      evaluarAcceso();
-      txtEstado.textContent = "Ubicación actualizada";
-    },
-    () => {
-      setMsg("No se pudo obtener tu ubicación.", "err");
-    },
-    { enableHighAccuracy: true }
-  );
-}
-
-function pintarJornadaHoy() {
-  txtEntradaHoy.textContent = jornadaHoy?.entradaTs ? hora(jornadaHoy.entradaTs) : "---";
-  txtSalidaHoy.textContent = jornadaHoy?.salidaTs ? hora(jornadaHoy.salidaTs) : "---";
-
-  if (jornadaHoy?.entradaTs && jornadaHoy?.salidaTs) {
-    const min = Math.max(0, Math.round((jornadaHoy.salidaTs - jornadaHoy.entradaTs) / 60000));
-    txtTiempoHoy.textContent = minutosAHoras(min);
-  } else {
-    txtTiempoHoy.textContent = "---";
-  }
-
-  btnEntrada.disabled = !!jornadaHoy?.entradaTs;
-  btnSalida.disabled = !jornadaHoy?.entradaTs || !!jornadaHoy?.salidaTs;
-}
-
-async function cargarJornadaHoy() {
-  if (!currentUser) return;
-  jornadaHoy = await getJornada(currentUser.uid, keyHoy());
-  pintarJornadaHoy();
-}
-
-async function registrarEntrada() {
-  if (!evaluarAcceso()) return;
-
-  const fechaKey = keyHoy();
-  const now = Date.now();
-
-  const data = {
-    uid: currentUser.uid,
-    nombre: perfil.nombre,
-    rol: perfil.rol,
-    sucursalId: perfil.sucursalId,
-    sucursalNombre: sucursal?.nombre || "",
-    entradaTs: now,
-    salidaTs: null,
-    estado: "abierta",
-    entradaLat: ubicacionUsuario.lat,
-    entradaLng: ubicacionUsuario.lng
-  };
-
-  await set(ref(db, `jornadas/${currentUser.uid}/${fechaKey}`), data);
-  await cargarJornadaHoy();
-}
-
-async function registrarSalida() {
-  if (!evaluarAcceso() || !jornadaHoy?.entradaTs) return;
-
-  const now = Date.now();
-  const min = Math.max(0, Math.round((now - jornadaHoy.entradaTs) / 60000));
-
-  await update(ref(db, `jornadas/${currentUser.uid}/${keyHoy()}`), {
-    salidaTs: now,
-    minutos: min,
-    estado: "cerrada"
-  });
-
-  await cargarJornadaHoy();
-}
-
-function renderHistorial(items) {
-  if (!items.length) {
-    historialList.innerHTML = `<div class="muted">Sin jornadas aún.</div>`;
-    return;
-  }
-
-  historialList.innerHTML = items.map(x => `
-    <div class="item">
-      <div class="item-top">
-        <div class="item-title">${x.fechaKey} · ${x.sucursalNombre || ""}</div>
-        <div class="pill ${x.estado === "cerrada" ? "pill-closed" : "pill-open"}">${x.estado}</div>
-      </div>
-      <div class="item-sub">Entrada: ${hora(x.entradaTs)} · Salida: ${hora(x.salidaTs)}</div>
-      <div class="item-sub">Tiempo: ${minutosAHoras(x.minutos)}</div>
-    </div>
-  `).join("");
-}
-
-async function cargarHistorial() {
-  const snap = await get(ref(db, `jornadas/${currentUser.uid}`));
-  if (!snap.exists()) {
-    renderHistorial([]);
-    return;
-  }
-
-  const arr = Object.entries(snap.val()).map(([k, v]) => ({ ...v, fechaKey: k }));
-  arr.sort((a, b) => b.fechaKey.localeCompare(a.fechaKey));
-  renderHistorial(arr.slice(0, 30));
-}
-
-function activarTabs() {
-  document.querySelectorAll(".tab").forEach(t => {
-    t.addEventListener("click", async () => {
-      document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
-      t.classList.add("active");
-
-      document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
-      document.getElementById(t.dataset.view).classList.add("active");
-
-      if (t.dataset.view === "viewHistorial") await cargarHistorial();
-    });
-  });
-}
-
-onAuthStateChanged(auth, async (user) => {
-  if (!user) {
-    irLogin();
-    return;
-  }
-
-  currentUser = user;
-  perfil = await getPerfil(user.uid);
-  if (!perfil) return irPerfil();
-
-  if (perfil.activo === false) {
-    await signOut(auth);
-    return irLogin();
-  }
-
-  if (perfil.sucursalId) sucursal = await getSucursalById(perfil.sucursalId);
-
-  topSub.textContent = `${perfil.nombre} · ${perfil.rol}`;
-  cfgNombre.textContent = perfil.nombre;
-  cfgRol.textContent = perfil.rol;
-  cfgCorreo.textContent = user.email;
-  cfgSucursal.textContent = sucursal?.nombre || "No asignada";
-  txtSucursal.textContent = sucursal?.nombre || "No asignada";
-
-  if (perfil.rol === "admin") adminBox.classList.remove("hidden");
-
-  setMap(sucursal?.lat || 20.6736, sucursal?.lng || -103.344);
-  await cargarSucursalesMapa();
-  activarTabs();
-  await cargarJornadaHoy();
+document.querySelectorAll(".tab").forEach(tab=>tab.onclick=()=>{
+  document.querySelectorAll(".tab").forEach(t=>{t.classList.toggle("active",t===tab);t.removeAttribute("aria-current");});tab.setAttribute("aria-current","page");document.querySelectorAll(".view").forEach(v=>v.classList.toggle("active",v.id===tab.dataset.view));window.scrollTo(0,0);if(tab.dataset.view==="viewHistorial")cargarHistorial();if(tab.dataset.view==="viewRegistro"&&map)setTimeout(()=>map.invalidateSize(),100);
 });
-
-btnLogout.onclick = async () => {
-  await signOut(auth);
-  irLogin();
-};
-
-btnUbicacion.onclick = obtenerUbicacion;
-btnEntrada.onclick = registrarEntrada;
-btnSalida.onclick = registrarSalida;
-btnRefrescarHistorial.onclick = cargarHistorial;
-btnIrAdmin.onclick = () => location.href = "admin.html";
+$("btnLogout").onclick=async()=>{stopWatch();await signOut(auth);goLogin();};$("btnUbicacion").onclick=async()=>{setMsg();try{await ubicacionFresca(true);startWatch();}catch(e){setMsg(e.message,"err");}};$("btnEntrada").onclick=()=>registrar("entrada");$("btnSalida").onclick=()=>registrar("salida");$("btnRefrescarHistorial").onclick=cargarHistorial;$("btnIrAdmin").onclick=()=>location.href="admin.html";
+document.addEventListener("visibilitychange",()=>{if(document.hidden){stopWatch();ubicacionUsuario=null;actualizarBotones();}else if(authReady){startWatch();if(jornadaFecha!==dateKey())cargarJornada().catch(()=>setMsg("No se pudo actualizar la jornada.","err"));}});
+addEventListener("pagehide",stopWatch);
+addEventListener("online",()=>{if(authReady&&!busy)cargarJornada().catch(()=>{});});
+setInterval(()=>{if(!authReady||busy||document.hidden)return;if(jornadaFecha!==dateKey()){jornadaLista=false;actualizarBotones();cargarJornada().catch(()=>setMsg("No se pudo cargar la jornada de hoy.","err"));}else pintarJornada();},30000);
+onAuthStateChanged(auth,async user=>{
+  if(!user){stopWatch();goLogin();return;}
+  try{
+    currentUser=user;const snap=await get(ref(db,"usuarios/"+user.uid));perfil=snap.val();
+    if(perfil?.activo===false){await signOut(auth);goLogin();return;}
+    if(!perfil||!perfil.nombre||!perfil.rol){location.replace("perfil.html");return;}
+    perfil={...perfil,nombre:nombreMayusculas(perfil.nombre)};
+    sucursal=perfil.sucursalId?(await get(ref(db,"sucursales/"+perfil.sucursalId))).val():null;
+    if(sucursal)sucursal={...sucursal,nombre:nombreMayusculas(sucursal.nombre)};
+    $("topSub").textContent=perfil.nombre+" · "+(roleName[perfil.rol]||perfil.rol);
+    $("saludo").textContent="Hola, "+perfil.nombre.split(" ").slice(0,2).join(" ");
+    $("welcomeSucursal").textContent=sucursal?.nombre||"Sucursal no asignada";
+    $("cfgNombre").textContent=perfil.nombre;$("cfgRol").textContent=roleName[perfil.rol]||perfil.rol;$("cfgCorreo").textContent=user.email||"—";$("cfgSucursal").textContent=$("txtSucursal").textContent=sucursal?.nombre||"No asignada";
+    $("avatar").textContent=perfil.nombre.trim().split(/\s+/).slice(0,2).map(x=>x[0].toUpperCase()).join("");
+    if(["admin","encargado"].includes(perfil.rol)){$("adminBox").classList.remove("hidden");if(perfil.rol==="encargado"){$("adminTitle").textContent="Mi sucursal";$("adminDesc").textContent="Consulta las jornadas del personal de tu sucursal.";$("btnIrAdmin").textContent="Panel de encargado";}}
+    authReady=true;try{initMap();cargarSucursalesMapa().catch(()=>{});}catch{}
+    startWatch();window.racsaPwa?.authenticated();await cargarJornada();
+  }catch(e){setMsg("No se pudo cargar tu perfil o jornada. Revisa tu conexión y vuelve a abrir la aplicación.","err");console.warn(e);}
+});
